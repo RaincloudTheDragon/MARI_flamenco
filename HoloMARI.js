@@ -29,6 +29,7 @@ const JOB_TYPE = {
       key: 'mari_action',
       type: 'string',
       default: 'STILL',
+      choices: ['STILL', 'ANIM'],
       visible: 'submission',
       description: 'MARI action passed to render_one / export_mari: STILL or ANIM',
     },
@@ -36,6 +37,8 @@ const JOB_TYPE = {
       key: 'mari_mode',
       type: 'string',
       required: true,
+      default: 'CIRCLE',
+      choices: ['CIRCLE', 'FRAME'],
       eval:
         "(lambda m: 'FRAME' if str(m) == 'FRAME' else 'CIRCLE')(str(getattr(getattr(C.scene, 'mari_props', None), 'frame', 'CIRCLE') or 'CIRCLE'))",
       evalInfo: { showLinkButton: true, description: 'FRAME vs CIRCLE from scene mari_props.frame' },
