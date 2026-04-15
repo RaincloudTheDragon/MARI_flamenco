@@ -1,10 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Deploy HoloMARI.js to the Flamenco Manager scripts directory.
 # Persists last-used settings in cfg.json (beside this script) for non-interactive reruns.
+# Optional: -ScriptsPath <absolute> deploy target (skips API inference and scripts prompt). Use with deploy_to_flamenco.bat --path ...
 
 param(
     [Parameter(Mandatory = $true)]
     [string] $ScriptRoot,
+    [Parameter(Mandatory = $false)]
+    [string] $ScriptsPath = '',
     [switch] $SkipSsdp,
     [switch] $Interactive
 )
@@ -340,7 +343,14 @@ $cfg.managerUrl = $managerUrl
 Write-Host "Manager URL: $managerUrl"
 
 $scriptsDir = $null
-if (-not $Interactive) {
+if (-not [string]::IsNullOrWhiteSpace($ScriptsPath)) {
+    $scriptsDir = $ScriptsPath.Trim().Trim('"').TrimEnd([char[]]@('\', '/'))
+    if (-not [System.IO.Path]::IsPathRooted($scriptsDir)) {
+        Write-Error "-ScriptsPath must be an absolute path (e.g. R:\Flamenco\software\Flamenco\scripts). Got: $ScriptsPath"
+    }
+    Write-Host "Using scripts directory from -ScriptsPath: $scriptsDir"
+}
+elseif (-not $Interactive) {
     $scriptsDir = Resolve-ScriptsDirFromManager $managerUrl
 }
 
