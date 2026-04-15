@@ -1,3 +1,5 @@
 .vscode/
 .specstory/
 __pycache__/
+cfg.json
+logs/
