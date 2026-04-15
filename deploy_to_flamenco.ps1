@@ -82,6 +82,53 @@ function Test-FlamencoManager([string] $baseUrl) {
     }
 }
 
+# Flamenco maps filename stem to job type id with underscores -> hyphens (e.g. holo_mari.js -> holo-mari).
+function Get-JobTypeIdFromScriptPath([string] $scriptPath) {
+    $stem = [System.IO.Path]::GetFileNameWithoutExtension($scriptPath)
+    return $stem -replace '_', '-'
+}
+
+# Returns: Ok, Names (string[]), MatchExact, MatchIgnoreCase, Error
+function Get-ManagerJobTypesStatus([string] $baseUrl, [string] $expectedJobTypeName) {
+    try {
+        $typesR = Invoke-RestMethod -Uri "$baseUrl/api/v3/jobs/types" -TimeoutSec 15 -Headers @{ Accept = 'application/json' }
+        $names = @($typesR.job_types | ForEach-Object { $_.name })
+        $exact = $false
+        $ign = $false
+        foreach ($n in $names) {
+            if ($n -ceq $expectedJobTypeName) { $exact = $true }
+            if ($n -ieq $expectedJobTypeName) { $ign = $true }
+        }
+        return [pscustomobject]@{
+            Ok               = $true
+            Names            = $names
+            MatchExact       = $exact
+            MatchIgnoreCase  = $ign
+            Error            = $null
+        }
+    }
+    catch {
+        return [pscustomobject]@{
+            Ok               = $false
+            Names            = @()
+            MatchExact       = $false
+            MatchIgnoreCase  = $false
+            Error            = $_.Exception.Message
+        }
+    }
+}
+
+function Copy-JobScriptUtf8NoBom([string] $from, [string] $to) {
+    $bytes = [System.IO.File]::ReadAllBytes($from)
+    if ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) {
+        if ($bytes.Length -eq 3) { $bytes = [byte[]]@() }
+        else { $bytes = $bytes[3..($bytes.Length - 1)] }
+    }
+    $text = [System.Text.Encoding]::UTF8.GetString($bytes)
+    $enc = [System.Text.UTF8Encoding]::new($false)
+    [System.IO.File]::WriteAllText($to, $text, $enc)
+}
+
 function Discover-ManagerViaSsdp {
     Write-Host 'SSDP: probing for Flamenco Manager (5s window)...'
     $udp = $null
@@ -352,10 +399,31 @@ if (-not $doOverwrite) {
     }
 }
 
-Copy-Item -LiteralPath $source -Destination $dest -Force
-Write-Host "Deployed: $dest"
-Write-Host "Restart Flamenco Manager if it does not pick up new job types automatically."
+Copy-JobScriptUtf8NoBom -from $source -to $dest
+Write-Host "Deployed (UTF-8, no BOM): $dest"
 
-Write-DeployRunLog "manager=$managerUrl dest=$dest"
+$jobTypeId = Get-JobTypeIdFromScriptPath $source
+$jt = Get-ManagerJobTypesStatus $managerUrl $jobTypeId
+if (-not $jt.Ok) {
+    Write-Warning "Could not verify job types (GET $managerUrl/api/v3/jobs/types): $($jt.Error)"
+}
+elseif ($jt.MatchExact) {
+    Write-Host "Verified: job type '$jobTypeId' is listed (GET /api/v3/jobs/types). Per https://flamenco.blender.org/third-party-jobs/ : restart Flamenco Manager after installing scripts, then in Blender use Refresh from Manager."
+}
+elseif ($jt.MatchIgnoreCase) {
+    Write-Warning "A job type matches '$jobTypeId' only by different casing. Flamenco job type ids are case-sensitive; rename the file stem to match exactly (manager reports: $($jt.Names -join ', '))."
+}
+else {
+    $have = if ($jt.Names.Count) { $jt.Names -join ', ' } else { '(none)' }
+    Write-Warning @"
+Job type '$jobTypeId' is not in GET /api/v3/jobs/types. The manager currently reports: $have
+
+Per https://flamenco.blender.org/third-party-jobs/ : the .js file must sit in the scripts directory next to flamenco-manager.exe on the machine that runs the manager, then restart the manager and use Refresh from Manager in Blender.
+
+If the list above never includes your type, check that host's manager log for: failed to compile script / unable to determine job type settings (jobType=$jobTypeId).
+"@
+}
+
+Write-DeployRunLog "manager=$managerUrl dest=$dest jobTypeId=$jobTypeId ok=$($jt.Ok) match=$($jt.MatchExact) names=$($jt.Names -join '|')"
 
 Save-DeployCfg -Cfg $cfg -Path $cfgPath

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
+// Manager lists this as job type id = file stem with "_" -> "-": HoloMARI.js -> "HoloMARI" (Flamenco filenameToJobType). Install: https://flamenco.blender.org/third-party-jobs/
 // Sister job type to HP Park's HoloMARI Multi-Instance MARI flow (see HoloMARI_MultiRender.py).
 // MARI camera jobs are JSON {"jobs":[{"cam_name":"MARI_CAMERA_H0_V0","H":0,"V":0}, ...]} matching
 // bpy.ops.mari.render_one / render.multi_gpu_mari. Optional per-job "frame" for ANIM image sequences.
