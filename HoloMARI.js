@@ -107,6 +107,33 @@ const JOB_TYPE = {
         "str(Path(abspath(settings.render_output_root), last_n_dir_parts(settings.add_path_components), jobname, '{timestamp}', 'mari_job.txt'))",
       description: 'Job artifact path (mari_job.txt). MARI JPEG/output folder = render_output_root + MARI folder name.',
     },
+    {
+      key: 'mari_output_dir_abs',
+      type: 'string',
+      editable: false,
+      eval:
+        "str(Path(abspath(settings.render_output_root)) / str(getattr(getattr(C.scene, 'mari_props', None), 'render_settings_name', '') or '').strip())",
+      visible: 'hidden',
+      description: 'Absolute MARI output folder (render root + scene folder name); used by the zip step.',
+    },
+    {
+      key: 'mari_output_zip_abs',
+      type: 'string',
+      editable: false,
+      eval:
+        "str(Path(abspath(settings.render_output_root)) / (str(getattr(getattr(C.scene, 'mari_props', None), 'render_settings_name', '') or '').strip() + '.zip'))",
+      visible: 'hidden',
+      description: 'Absolute path for the final .zip next to the output folder.',
+    },
+    {
+      key: 'zip_render_output',
+      type: 'bool',
+      default: true,
+      required: false,
+      visible: 'submission',
+      description:
+        'After all MARI chunk tasks finish, create a .zip of the output folder (requires a worker that runs misc tasks; uses tar).',
+    },
 
     {
       key: 'use_cycles_optix',
@@ -212,6 +239,7 @@ function compileJob(job) {
   const blender_args_before = shellSplit(settings.blender_args_before);
   const blender_args_after = shellSplit(settings.blender_args_after);
 
+  const mariTasks = [];
   for (let i = 0; i < chunks.length; i++) {
     const chunk = chunks[i];
     const task = author.Task(`mari-${i}`, 'blender');
@@ -254,7 +282,26 @@ function compileJob(job) {
       args: taskArgs.concat(blender_args_after),
     });
     task.addCommand(command);
+    mariTasks.push(task);
     job.addTask(task);
+  }
+
+  const wantZip = settings.zip_render_output !== false && settings.zip_render_output !== 'false';
+  if (wantZip && mariTasks.length) {
+    const outDir = String(settings.mari_output_dir_abs || '').trim();
+    const outZip = String(settings.mari_output_zip_abs || '').trim();
+    if (!outDir || !outZip) {
+      throw 'zip_render_output: missing mari_output_dir_abs / mari_output_zip_abs (set MARI output folder name on the scene).';
+    }
+    const zipTask = author.Task('mari-zip-output', 'misc');
+    if (typeof zipTask.addDependency !== 'function') {
+      throw 'zip_render_output requires task.addDependency() (Flamenco 3.8+). Disable zip or upgrade the Manager.';
+    }
+    for (let j = 0; j < mariTasks.length; j++) {
+      zipTask.addDependency(mariTasks[j]);
+    }
+    zipTask.addCommand(buildMariZipCommand(outDir, outZip));
+    job.addTask(zipTask);
   }
 
   cleanupJobSettings(job.settings);
@@ -309,6 +356,31 @@ function chunkArray(arr, size) {
     out.push(arr.slice(i, i + size));
   }
   return out;
+}
+
+/** Parent directory and last path segment (folder name); supports \\ and /. */
+function splitParentBase(absPath) {
+  const s = String(absPath || '').replace(/[/\\]+$/, '');
+  const idx = Math.max(s.lastIndexOf('\\'), s.lastIndexOf('/'));
+  if (idx < 0) {
+    return { parent: '', base: s };
+  }
+  return { parent: s.slice(0, idx), base: s.slice(idx + 1) };
+}
+
+/**
+ * Zip `outDir` to `outZip` using BSD/GNU tar (-a infers zip from .zip).
+ * exec() runs without a shell; paths must be absolute.
+ */
+function buildMariZipCommand(outDir, outZip) {
+  const { parent, base } = splitParentBase(outDir);
+  if (!parent || !base) {
+    throw 'zip: could not split MARI output directory into parent and folder name.';
+  }
+  return author.Command('exec', {
+    exe: 'tar',
+    args: ['-a', '-c', '-f', outZip, '-C', parent, base],
+  });
 }
 
 function buildMariPythonDriver(payloadObj) {
@@ -375,6 +447,7 @@ function cleanupJobSettings(settings) {
     'experimental_gp3',
     'experimental_new_anim',
     'use_cycles_optix',
+    'zip_render_output',
   ];
   for (let setting_name of settings_to_check) {
     if (!settings[setting_name]) delete settings[setting_name];
