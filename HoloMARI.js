@@ -87,7 +87,7 @@ const JOB_TYPE = {
       required: true,
       visible: 'submission',
       description:
-        'Base directory for job bookkeeping paths (MARI still writes under scene mari_props output folder).',
+        'Root folder for MARI output; images go under <root>/<mari_props.render_settings_name> (name comes from the scene, not this field).',
     },
     {
       key: 'add_path_components',
@@ -105,7 +105,7 @@ const JOB_TYPE = {
       editable: false,
       eval:
         "str(Path(abspath(settings.render_output_root), last_n_dir_parts(settings.add_path_components), jobname, '{timestamp}', 'mari_job.txt'))",
-      description: 'Job artifact path placeholder (MARI output paths come from mari_props)',
+      description: 'Job artifact path (mari_job.txt). MARI JPEG/output folder = render_output_root + MARI folder name.',
     },
 
     {
@@ -219,6 +219,8 @@ function compileJob(job) {
       jobs: chunk,
       mode: (settings.mari_mode || 'CIRCLE').toUpperCase(),
       action: (settings.mari_action || 'STILL').toUpperCase(),
+      render_output_root:
+        settings.render_output_root != null ? String(settings.render_output_root).trim() : '',
     };
     const pyDriver = buildMariPythonDriver(payloadObj);
 
@@ -325,9 +327,21 @@ function buildMariPythonDriver(payloadObj) {
     'prop = getattr(scn, "mari_props", None)\n' +
     'if not prop:\n' +
     '    raise SystemExit("Scene has no mari_props; enable MARI Advanced.")\n' +
-    'base = bpy.path.abspath(getattr(prop, "render_settings_filepath", "") or "")\n' +
+    'root_flamenco = str(P.get("render_output_root") or "").strip()\n' +
     'name = str(getattr(prop, "render_settings_name", "") or "").strip()\n' +
-    'target_dir = os.path.join(base, name) if (base and name) else ""\n' +
+    'if not name:\n' +
+    '    raise SystemExit("MARI render_settings_name is empty; set the output folder name in MARI.")\n' +
+    'if root_flamenco:\n' +
+    '    try:\n' +
+    '        prop.render_settings_filepath = root_flamenco\n' +
+    '    except Exception as e:\n' +
+    '        raise SystemExit("Could not set MARI render_settings_filepath: %s" % (e,))\n' +
+    '    base = bpy.path.abspath(bpy.path.native_pathsep(root_flamenco))\n' +
+    'else:\n' +
+    '    base = bpy.path.abspath(getattr(prop, "render_settings_filepath", "") or "")\n' +
+    'if not base:\n' +
+    '    raise SystemExit("No output root: set render_output_root in Flamenco or MARI render path on the scene.")\n' +
+    'target_dir = os.path.join(base, name)\n' +
     'try:\n' +
     '    if getattr(scn.render, "use_overwrite", False) and target_dir and os.path.isdir(target_dir):\n' +
     '        shutil.rmtree(target_dir, ignore_errors=True)\n' +
